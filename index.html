@@ -56,7 +56,7 @@
             <li>名前（例：storyboard-studio）を入れ、権限（Scope）は「<strong>API</strong>」を選んで作成。</li>
             <li>表示されたキーを<strong>全部</strong>コピー。<code class="text-xs bg-slate-800 px-1 rounded">xxxxxxxx-xxxx-…:xxxxxxxx</code> のように<strong>コロン「:」の前後が1本のキー</strong>です。片方だけだと認証エラーになります。</li>
           </ol>
-          <p class="text-xs text-slate-400 mt-3">目安：Seedance Lite は1カット数十円程度、Pro・Kling はその数倍です。料金は各モデルのページで確認でき、変わることがあります。まず Lite で1カット試すのがおすすめです。</p>
+          <p class="text-xs text-slate-400 mt-3">目安（2026年11月時点）：既定の MiniMax H3 Max は5秒・標準画質で1カット約60円、H3 Max Turbo はその半額です。Kling・Seedance 2.0・Veo はその数倍です。STEP 3–4 のモデル選択欄の下に、選んだ設定での料金の目安を表示します。料金は変わることがあるので、まず1カットで試すのがおすすめです。</p>
         </details>
         <details class="bg-slate-900/70 border border-slate-700 rounded-lg p-4" open>
           <summary class="cursor-pointer font-semibold text-amber-300">② Anthropic / Claude（STEP 2 プロンプト生成）</summary>
@@ -197,27 +197,28 @@
             <option value="dialogue" selected>🗣 環境音＋セリフ</option>
           </select>
           <label class="text-sm text-slate-300">長さ:</label>
-          <select id="cutDuration" class="bg-slate-900 border border-slate-700 rounded-lg px-2 py-2 text-sm text-slate-200">
+          <select id="cutDuration" onchange="onAudioModeChange()" class="bg-slate-900 border border-slate-700 rounded-lg px-2 py-2 text-sm text-slate-200">
             <option value="4">約4秒</option>
             <option value="5" selected>約5秒</option>
             <option value="6">約6秒</option>
             <option value="8">約8秒</option>
           </select>
+          <label class="text-sm text-slate-300">画質:</label>
+          <select id="videoQuality" onchange="onAudioModeChange()" title="解像度が上がるほど料金も上がります" class="bg-slate-900 border border-slate-700 rounded-lg px-2 py-2 text-sm text-slate-200">
+            <option value="low">低（480p・安い）</option>
+            <option value="standard" selected>標準（720p前後）</option>
+            <option value="high">高（1080p・高い）</option>
+          </select>
           <label class="text-sm text-slate-300">使用動画モデル:</label>
-          <input id="videoModel" list="videoModelList" value="fal-ai/bytedance/seedance/v1.5/pro/image-to-video" oninput="onAudioModeChange()" title="fal.aiのエンドポイントIDは直接編集できます" class="bg-slate-900 border border-slate-700 rounded-lg px-3 py-2 text-sm text-emerald-400 font-medium w-80">
-          <datalist id="videoModelList">
-            <option value="fal-ai/bytedance/seedance/v1.5/pro/image-to-video">Seedance 1.5 Pro（音声・セリフ対応／本命）</option>
-            <option value="fal-ai/veo3.1/fast/image-to-video">Veo 3.1 Fast（音声・セリフ対応／高品質・高め）</option>
-            <option value="fal-ai/bytedance/seedance/v1/pro/image-to-video">Seedance 1.0 Pro (高一貫性・本命)</option>
-            <option value="fal-ai/bytedance/seedance/v1/lite/image-to-video">Seedance 1.0 Lite (高速・低コスト検証用)</option>
-            <option value="fal-ai/kling-video/v2/master/image-to-video">Kling 2.0 Master (シネマティック)</option>
-            <option value="fal-ai/minimax/video-01/image-to-video">Hailuo MiniMax (格安テスト用)</option>
-          </datalist>
+          <!-- 選択肢は VIDEO_MODELS から生成。「その他」を選ぶとエンドポイントIDを直接入力できる -->
+          <select id="videoModelSelect" onchange="onVideoModelChange()" class="bg-slate-900 border border-slate-700 rounded-lg px-3 py-2 text-sm text-emerald-400 font-medium"></select>
+          <input id="videoModelCustom" oninput="onAudioModeChange()" placeholder="fal.aiのエンドポイントID（例: fal-ai/xxx/image-to-video）" class="hidden bg-slate-900 border border-slate-700 rounded-lg px-3 py-2 text-sm text-emerald-400 font-medium w-80">
           <button onclick="generateAllVideos()" class="px-4 py-2 bg-emerald-600 hover:bg-emerald-500 rounded-lg font-semibold text-sm">
             🎬 全9カットを一括動画化
           </button>
         </div>
       </div>
+      <p id="costHint" class="text-xs text-emerald-300"></p>
       <p id="audioHint" class="text-xs text-slate-400"></p>
 
       <!-- 3x3 Cards Container -->
@@ -261,6 +262,7 @@
       migrateOldKeys();
       loadApiKeys();
       renderCardsGrid();
+      renderVideoModelOptions();
       onAudioModeChange();
     });
 
@@ -365,7 +367,7 @@
               </div>
             </div>
             <button onclick="generateSingleVideo(${i})" id="btn-vid-${i}" class="mt-auto w-full py-2 bg-emerald-600/80 hover:bg-emerald-600 rounded-lg text-xs font-semibold transition">
-              ▶️ このカットを動画化 (Seedance)
+              ▶️ このカットを動画化
             </button>
           </div>
         `;
@@ -619,11 +621,12 @@ promptのルール：
 
       const camPrompt = document.getElementById(`cam-${index}`).value;
       const motionPrompt = document.getElementById(`prompt-${index}`).value;
-      const endpoint = document.getElementById('videoModel').value.trim();
+      const { endpoint, def } = getSelectedVideoModel();
+      if (!endpoint) return alert('使用動画モデルの「その他」欄に fal.ai のエンドポイントIDを入力してください。');
       const mode = document.getElementById('audioMode').value;
       const sound = document.getElementById(`sound-${index}`).value.trim();
       const dialogue = document.getElementById(`dialogue-${index}`).value.trim();
-      const native = supportsNativeAudio(endpoint);
+      const native = isNativeAudio(endpoint, def);
       const fullPrompt = buildVideoPrompt(camPrompt, motionPrompt, mode, sound, dialogue, native);
 
       const statusEl = document.getElementById(`status-${index}`);
@@ -632,10 +635,21 @@ promptのルール：
       statusEl.innerHTML = `<span class="text-amber-400">⏳ 動画生成中...</span>`;
 
       try {
-        const input = { prompt: fullPrompt, image_url: imageUrl };
-        const dur = durationParam(endpoint, Number(document.getElementById('cutDuration').value));
-        if (dur !== undefined) input.duration = dur;
-        if (native) input.generate_audio = mode !== 'silent';
+        const secs = Number(document.getElementById('cutDuration').value);
+        const input = { prompt: fullPrompt };
+        if (def) {
+          // 一覧にあるモデルは、それぞれの入力形式（画像の項目名・秒数の書き方・解像度）に合わせて送る
+          input[def.imageField] = imageUrl;
+          input.duration = def.duration(secs);
+          if (def.resolution) input.resolution = def.resolution[document.getElementById('videoQuality').value];
+          if (def.audio === 'toggle') input.generate_audio = mode !== 'silent';
+          if (def.extra) Object.assign(input, def.extra({ hasDialogue: mode === 'dialogue' && !!dialogue }));
+        } else {
+          input.image_url = imageUrl;
+          const dur = durationParam(endpoint, secs);
+          if (dur !== undefined) input.duration = dur;
+          if (native) input.generate_audio = mode !== 'silent';
+        }
 
         const data = await falQueue(endpoint, input, falKey, (label, sec) =>
           statusEl.innerHTML = `<span class="text-amber-400">⏳ ${label} (${sec}秒)</span>`);
@@ -673,16 +687,123 @@ promptのルール：
       }
     }
 
-    // 音声を動画と同時生成できるモデル（generate_audio パラメータ対応）
-    function supportsNativeAudio(endpoint) {
-      return /veo3|seedance\/v1\.5|seedance\/v2|sora-2|kling-video\/v2\.6|kling-video\/v3/i.test(endpoint);
+    // ===== 動画モデル一覧（fal.ai・2026年11月時点） =====
+    // audio: 'toggle' = generate_audio で音声のオン/オフを指定できる
+    //        'auto'   = オン/オフの指定項目がなく、音声はモデル任せ（プロンプトで音・セリフを指示）
+    //        'none'   = 音声を作れない（音声ありを選ぶと MMAudio で環境音だけ後付け）
+    // pricePerSec(画質, 音声あり?) は公表単価（USD/秒）。billedSeconds は実際に課金される秒数。
+    // 単価は変わるので、変更時はここだけ直せば料金の目安表示も追従する。
+    const USD_JPY = 160;
+    const MMAUDIO_PER_SEC = 0.001;
+    const VIDEO_MODELS = [
+      {
+        id: 'minimax/h3-max/image-to-video', label: 'MiniMax H3 Max（既定・音声付き）',
+        imageField: 'image_url', audio: 'auto',
+        duration: s => s,                                     // 0.92〜15秒の数値
+        resolution: { low: '480P', standard: '768P', high: '1080P' },
+        // 自動のプロンプト書き換えで日本語セリフが変わらないよう、セリフがあるときは書き換えを止める
+        extra: ({ hasDialogue }) => ({ prompt_expansion_mode: hasDialogue ? 'disabled' : 'balanced' }),
+        pricePerSec: q => ({ low: 0.05, standard: 0.08, high: 0.16 })[q],
+        note: 'このモデルは音声のオン・オフを指定できず、音は自動で付きます（無音にしたいときはSTEP 5で「音声も含める」を外して結合）。日本語セリフの精度は未確認なので、まず1カットで試してください。'
+      },
+      {
+        id: 'minimax/h3-max-turbo/image-to-video', label: 'MiniMax H3 Max Turbo（高速・最安）',
+        imageField: 'image_url', audio: 'auto',
+        duration: s => s,
+        resolution: { low: '480P', standard: '768P', high: '1080P' },
+        extra: ({ hasDialogue }) => ({ prompt_expansion_mode: hasDialogue ? 'disabled' : 'balanced' }),
+        pricePerSec: q => ({ low: 0.025, standard: 0.04, high: 0.08 })[q],
+        note: 'このモデルは音声のオン・オフを指定できず、音は自動で付きます（無音にしたいときはSTEP 5で「音声も含める」を外して結合）。日本語セリフの精度は未確認なので、まず1カットで試してください。'
+      },
+      {
+        id: 'fal-ai/kling-video/v3/pro/image-to-video', label: 'Kling v3 Pro（日本語セリフ向き）',
+        imageField: 'start_image_url', audio: 'toggle',
+        duration: s => String(Math.min(15, Math.max(3, s))),  // "3"〜"15"
+        resolution: null,
+        pricePerSec: (q, audio) => audio ? 0.168 : 0.112
+      },
+      {
+        id: 'bytedance/seedance-2.0/image-to-video', label: 'Seedance 2.0（音声付き・高め）',
+        imageField: 'image_url', audio: 'toggle',
+        duration: s => String(Math.min(15, Math.max(4, s))),  // "4"〜"15"
+        resolution: { low: '480p', standard: '720p', high: '1080p' },
+        pricePerSec: q => ({ low: 0.135, standard: 0.3034, high: 0.682 })[q]  // 16:9換算。音声の有無で変わらない
+      },
+      {
+        id: 'fal-ai/veo3.1/fast/image-to-video', label: 'Veo 3.1 Fast（音声付き・高め）',
+        imageField: 'image_url', audio: 'toggle',
+        duration: s => s <= 4 ? '4s' : s <= 6 ? '6s' : '8s',
+        billedSeconds: s => s <= 4 ? 4 : s <= 6 ? 6 : 8,
+        resolution: { low: '720p', standard: '720p', high: '1080p' },
+        pricePerSec: (q, audio) => audio ? 0.15 : 0.10
+      },
+      {
+        id: 'fal-ai/bytedance/seedance/v1/pro/image-to-video', label: 'Seedance 1.0 Pro（無音・1080p固定）',
+        imageField: 'image_url', audio: 'none',
+        duration: s => s <= 7 ? '5' : '10',
+        billedSeconds: s => s <= 7 ? 5 : 10,
+        resolution: null,
+        pricePerSec: () => 0.1215
+      }
+    ];
+    const CUSTOM_MODEL = '__custom__';
+
+    function renderVideoModelOptions() {
+      const sel = document.getElementById('videoModelSelect');
+      const opts = VIDEO_MODELS.map(m => new Option(m.label, m.id));
+      opts.push(new Option('その他（エンドポイントIDを直接入力）', CUSTOM_MODEL));
+      sel.replaceChildren(...opts);
+      sel.value = VIDEO_MODELS[0].id;
     }
-    // モデルごとに受け付ける長さの形式が違うため変換
+    function getSelectedVideoModel() {
+      const v = document.getElementById('videoModelSelect').value;
+      if (v === CUSTOM_MODEL) return { endpoint: document.getElementById('videoModelCustom').value.trim(), def: null };
+      return { endpoint: v, def: VIDEO_MODELS.find(m => m.id === v) || null };
+    }
+    function onVideoModelChange() {
+      const custom = document.getElementById('videoModelSelect').value === CUSTOM_MODEL;
+      document.getElementById('videoModelCustom').classList.toggle('hidden', !custom);
+      onAudioModeChange();
+    }
+    function isNativeAudio(endpoint, def) {
+      return def ? def.audio !== 'none' : supportsNativeAudio(endpoint);
+    }
+    // 選んだ設定での料金の目安（一覧にないモデルは null）
+    function estimateCost() {
+      const { def } = getSelectedVideoModel();
+      if (!def) return null;
+      const secs = Number(document.getElementById('cutDuration').value);
+      const quality = document.getElementById('videoQuality').value;
+      const mode = document.getElementById('audioMode').value;
+      const billed = def.billedSeconds ? def.billedSeconds(secs) : secs;
+      let perCut = def.pricePerSec(quality, def.audio === 'toggle' && mode !== 'silent') * billed;
+      if (def.audio === 'none' && mode !== 'silent') perCut += MMAUDIO_PER_SEC * billed;
+      return { perCut, billed };
+    }
+    function yen(usd) { return Math.round(usd * USD_JPY).toLocaleString('ja-JP'); }
+    function updateCostHint() {
+      const el = document.getElementById('costHint');
+      const { def } = getSelectedVideoModel();
+      document.getElementById('videoQuality').disabled = !(def && def.resolution);
+      const c = estimateCost();
+      if (!c) { el.textContent = '💰 料金の目安：一覧にないモデルは、fal.ai のモデルページで料金を確認してください。'; return; }
+      const notes = [];
+      if (!def.resolution) notes.push('画質の指定なし');
+      if (c.billed !== Number(document.getElementById('cutDuration').value)) notes.push(`${c.billed}秒で生成`);
+      el.textContent = `💰 料金の目安：1カット 約${yen(c.perCut)}円（$${c.perCut.toFixed(3)}）、9カットで 約${yen(c.perCut * 9)}円` +
+        `${notes.length ? '（このモデルは' + notes.join('、') + '）' : ''}。1ドル=${USD_JPY}円、2026年11月時点の公表単価で、取り直し分は含みません。`;
+    }
+
+    // 「その他」で直接入力したエンドポイント用：音声を動画と同時生成できるか（generate_audio パラメータ対応）
+    function supportsNativeAudio(endpoint) {
+      return /veo3|seedance\/v1\.5|seedance\/v2|seedance-2|sora-2|kling-video\/v2\.6|kling-video\/v3|kling-video\/o3/i.test(endpoint);
+    }
+    // 「その他」用：モデルごとに受け付ける長さの形式が違うため変換
     function durationParam(endpoint, s) {
       if (/veo3/i.test(endpoint)) return s <= 4 ? '4s' : s <= 6 ? '6s' : '8s';
-      if (/seedance\/v1\.5|seedance\/v2/i.test(endpoint)) return String(Math.min(12, Math.max(4, s)));
+      if (/seedance\/v1\.5|seedance\/v2|seedance-2/i.test(endpoint)) return String(Math.min(12, Math.max(4, s)));
       if (/seedance\/v1\//i.test(endpoint) || /kling-video/i.test(endpoint)) return s <= 7 ? '5' : '10';
-      return undefined; // Hailuo等は指定しない（モデル既定）
+      return undefined; // その他は指定しない（モデル既定）
     }
     function buildVideoPrompt(cam, motion, mode, sound, dialogue, native) {
       let p = `${cam}. ${motion}`.trim();
@@ -740,15 +861,18 @@ promptのルール：
     }
     function onAudioModeChange() {
       const mode = document.getElementById('audioMode').value;
-      const native = supportsNativeAudio(document.getElementById('videoModel').value);
+      const { endpoint, def } = getSelectedVideoModel();
+      const native = isNativeAudio(endpoint, def);
       document.querySelectorAll('.audio-field').forEach(el => el.classList.toggle('hidden', mode === 'silent'));
       document.querySelectorAll('.dialogue-field').forEach(el => el.classList.toggle('hidden', mode !== 'dialogue'));
       const hint = document.getElementById('audioHint');
-      if (mode === 'silent') hint.textContent = '無音で生成します（音声対応モデルでも音声生成をオフにし、料金も安くなります）。';
+      if (def && def.note) hint.textContent = def.note;
+      else if (mode === 'silent') hint.textContent = '無音で生成します（音声対応モデルでも音声生成をオフにします。Kling・Veo は料金も安くなります）。';
       else if (native) hint.textContent = mode === 'dialogue'
         ? 'このモデルは映像と同時に環境音・セリフを生成します。セリフ欄が空のカットは発話なしになります。日本語の発音や口の動きはモデルにより精度が異なるため、1カットで試してから一括生成してください。'
         : 'このモデルは映像と同時に環境音・効果音を生成します（セリフなし）。';
-      else hint.textContent = '⚠ このモデルは音声を生成できないため、完成後に MMAudio で環境音・効果音だけを後付けします（セリフは入りません）。セリフが必要なら Seedance 1.5 Pro か Veo 3.1 Fast を選んでください。';
+      else hint.textContent = '⚠ このモデルは音声を生成できないため、完成後に MMAudio で環境音・効果音だけを後付けします（セリフは入りません）。セリフが必要なら MiniMax H3 Max・Kling v3 Pro・Seedance 2.0・Veo 3.1 Fast を選んでください。';
+      updateCostHint();
     }
 
     function parseClaudeJson(text) {
@@ -948,7 +1072,11 @@ promptのルール：
       const targets = [...Array(9).keys()].filter(i => slicedDataUrls[i]);
       if (!getKey('sb_fal_key')) { toggleSettings(); return alert('fal.ai のAPIキーを設定してください。'); }
       if (!targets.length) return alert('先に絵コンテ画像を読み込んでください。');
-      if (!confirm(`${targets.length}カットの動画生成をリクエストします（同時3本まで・API利用料が発生します）。よろしいですか？`)) return;
+      const { endpoint } = getSelectedVideoModel();
+      if (!endpoint) return alert('使用動画モデルの「その他」欄に fal.ai のエンドポイントIDを入力してください。');
+      const c = estimateCost();
+      const costText = c ? `料金の目安は約${yen(c.perCut * targets.length)}円です。` : 'API利用料が発生します。';
+      if (!confirm(`${targets.length}カットの動画生成をリクエストします（同時3本まで）。${costText}よろしいですか？`)) return;
       const queue = [...targets];
       const worker = async () => { while (queue.length) await generateSingleVideo(queue.shift(), true); };
       await Promise.all([worker(), worker(), worker()]);
