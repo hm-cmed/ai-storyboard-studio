@@ -73,7 +73,7 @@
           <ol class="list-decimal ml-5 mt-3 space-y-1.5 text-slate-300">
             <li><a href="https://platform.openai.com/" target="_blank" rel="noopener" class="text-sky-400 underline">OpenAI Platform（platform.openai.com）</a>にログイン。<span class="text-slate-400">ChatGPT のアカウントで入れますが、料金は別です。</span></li>
             <li>右上の歯車 →「<strong>Billing</strong>」でカードを登録し、クレジットを購入（最低5ドル程度から）。</li>
-            <li>画像モデル <code class="text-xs bg-slate-800 px-1 rounded">gpt-image-1</code> は<strong>組織の本人確認（Organization verification）</strong>が必要です。Settings → Organization → General の「Verify Organization」から、身分証の撮影などで認証してください（反映まで少し時間がかかることがあります）。</li>
+            <li>GPT Image の各モデルは、<strong>組織の本人確認（Organization verification）</strong>が必要なことがあります。エラーが出たら Settings → Organization → General の「Verify Organization」から、身分証の撮影などで認証してください（反映まで少し時間がかかることがあります）。</li>
             <li>「<strong>API keys</strong>」→「<strong>Create new secret key</strong>」で作成し、<code class="text-xs bg-slate-800 px-1 rounded">sk-</code> で始まるキーをコピー。</li>
           </ol>
           <p class="text-xs text-slate-400 mt-3">本人確認が面倒な場合は、ChatGPT（有料プラン）で「📋 ChatGPT用プロンプトをコピー」の文面を使って画像を作り、STEP 1 で読み込めば①のキーは不要です。</p>
@@ -127,6 +127,21 @@
             <label class="block text-sm text-slate-300 mb-1">ストーリー概要（始まり〜終わり）</label>
             <textarea id="storyInput" rows="3" class="w-full p-2.5 rounded bg-slate-900 border border-slate-700 text-sm">夜に部屋のデスクで仕事中のパパの横で、赤ちゃんが一生懸命クレヨンで家族の絵を描き、5コマ目で絵のアップが映り、最後にパパが気づいて感動し赤ちゃんを優しく抱きしめるまで</textarea>
           </div>
+          <!-- 画像モデル・画質・サイズ（選択肢は IMAGE_MODELS から生成） -->
+          <div class="flex flex-wrap items-center gap-2 text-sm">
+            <label class="text-slate-300">画像モデル:</label>
+            <select id="imageModelSelect" onchange="onImageModelChange()" class="bg-slate-900 border border-slate-700 rounded-lg px-2 py-2 text-sky-300"></select>
+            <input id="imageModelCustom" oninput="updateImageCostHint()" placeholder="OpenAIの画像モデルID（例: gpt-image-2.6-flare）" class="hidden bg-slate-900 border border-slate-700 rounded-lg px-2 py-2 text-sky-300 w-64">
+            <label class="text-slate-300">画質:</label>
+            <select id="imageQuality" onchange="updateImageCostHint()" title="高いほど細部が整い、料金と生成時間が増えます" class="bg-slate-900 border border-slate-700 rounded-lg px-2 py-2 text-slate-200"></select>
+            <label class="text-slate-300">サイズ:</label>
+            <select id="imageSize" onchange="updateImageCostHint()" class="bg-slate-900 border border-slate-700 rounded-lg px-2 py-2 text-slate-200">
+              <option value="2048x1152" selected>16:9（2048×1152）</option>
+              <option value="2560x1440">16:9 高解像度（2560×1440）</option>
+              <option value="1536x1024">3:2（1536×1024・従来）</option>
+            </select>
+          </div>
+          <p id="imageCostHint" class="text-xs text-sky-300"></p>
           <div class="flex flex-wrap gap-3">
             <button onclick="generateStoryboardImage()" id="btnGenStoryboard" class="px-5 py-2.5 bg-gradient-to-r from-sky-500 to-indigo-600 hover:opacity-90 rounded-lg font-semibold text-sm flex items-center gap-2">
               <span>🎨 APIで3×3絵コンテを自動生成</span>
@@ -262,6 +277,7 @@
       migrateOldKeys();
       loadApiKeys();
       renderCardsGrid();
+      renderImageModelOptions();
       renderVideoModelOptions();
       onAudioModeChange();
     });
@@ -451,16 +467,86 @@
       });
     }
 
-    // STEP 1: OpenAI API (gpt-image-1 / dall-e-3) で3x3絵コンテ生成
+    // ===== STEP 1 の画像モデル一覧（OpenAI Images API・2026年12月時点） =====
+    // gpt-image-1（2026/10/23）、gpt-image-1.5・gpt-image-1-mini・chatgpt-image-latest（2026/12/1）は提供終了。
+    // costTier: 1536×1024 1枚あたりの出力料金の目安（USD）。他のサイズは画素数に比例させて概算する。
+    // 単価やモデルが変わったら、ここだけ直せば選択欄と料金の目安表示が追従する。
+    const IMAGE_COST_1536 = {
+      // GPT Image 2.5/2.6（Sunburst・Flare 共通。OpenAI の料金計算に基づく第三者の試算）
+      v25: { low: 0.0047, medium: 0.0103, high: 0.0412, xhigh: 0.0738, max: 0.1646 },
+      // GPT Image 2（OpenAI 公表の1枚あたり料金）
+      v2: { low: 0.005, medium: 0.041, high: 0.165 }
+    };
+    const IMAGE_QUALITY_LABELS = { low: '低', medium: '中', high: '高', xhigh: '最高', max: '最大' };
+    const IMAGE_MODELS = [
+      { id: 'gpt-image-2.6-sunburst', label: 'GPT Image 2.6 Sunburst（既定・最新・細部重視）', tier: 'v25', qualities: ['low', 'medium', 'high', 'xhigh', 'max'] },
+      { id: 'gpt-image-2.6-flare', label: 'GPT Image 2.6 Flare（最新・高速）', tier: 'v25', qualities: ['low', 'medium', 'high', 'xhigh', 'max'] },
+      { id: 'gpt-image-2.5-sunburst', label: 'GPT Image 2.5 Sunburst', tier: 'v25', qualities: ['low', 'medium', 'high', 'xhigh', 'max'] },
+      { id: 'gpt-image-2.5-flare', label: 'GPT Image 2.5 Flare（高速）', tier: 'v25', qualities: ['low', 'medium', 'high', 'xhigh', 'max'] },
+      { id: 'gpt-image-2', label: 'GPT Image 2（2027年2月10日に終了予定）', tier: 'v2', qualities: ['low', 'medium', 'high'] }
+    ];
+    const CUSTOM_IMAGE_MODEL = '__custom__';
+
+    function renderImageModelOptions() {
+      const sel = document.getElementById('imageModelSelect');
+      const opts = IMAGE_MODELS.map(m => new Option(m.label, m.id));
+      opts.push(new Option('その他（モデルIDを直接入力）', CUSTOM_IMAGE_MODEL));
+      sel.replaceChildren(...opts);
+      sel.value = IMAGE_MODELS[0].id;
+      onImageModelChange();
+    }
+    function getSelectedImageModel() {
+      const v = document.getElementById('imageModelSelect').value;
+      if (v === CUSTOM_IMAGE_MODEL) return { id: document.getElementById('imageModelCustom').value.trim(), def: null };
+      return { id: v, def: IMAGE_MODELS.find(m => m.id === v) || null };
+    }
+    // モデルに合わせて画質の選択肢を入れ替える（以前の選択は、選べる限り維持）
+    function onImageModelChange() {
+      const { def } = getSelectedImageModel();
+      document.getElementById('imageModelCustom').classList.toggle('hidden', !!def);
+      const qSel = document.getElementById('imageQuality');
+      const prev = qSel.value || 'high';
+      const qualities = def ? def.qualities : ['low', 'medium', 'high'];
+      qSel.replaceChildren(...qualities.map(q => new Option(IMAGE_QUALITY_LABELS[q], q)));
+      qSel.value = qualities.includes(prev) ? prev : 'high';
+      updateImageCostHint();
+    }
+    function estimateImageCost() {
+      const { def } = getSelectedImageModel();
+      if (!def) return null;
+      const [w, h] = document.getElementById('imageSize').value.split('x').map(Number);
+      const base = IMAGE_COST_1536[def.tier][document.getElementById('imageQuality').value];
+      return base * (w * h) / (1536 * 1024);
+    }
+    function updateImageCostHint() {
+      const el = document.getElementById('imageCostHint');
+      const usd = estimateImageCost();
+      const [w, h] = document.getElementById('imageSize').value.split('x').map(Number);
+      const cut = `1コマは約${Math.floor(w / 3)}×${Math.floor(h / 3)}px`;
+      el.textContent = usd === null
+        ? `💰 料金の目安：一覧にないモデルは、OpenAI のモデルページで料金を確認してください。${cut}。`
+        : `💰 料金の目安：1枚 約${yen(usd)}円（$${usd.toFixed(3)}）。${cut}。1ドル=${USD_JPY}円、2026年12月時点の単価からの概算です。`;
+    }
+    // OpenAI のエラー文に、よくある原因の説明を添える
+    function explainOpenAIImageError(message) {
+      if (/verif/i.test(message)) return message + '\n\n組織の本人確認（Organization verification）が必要です。OpenAI Platform の Settings → Organization → General →「Verify Organization」で認証してください。';
+      if (/model/i.test(message) && /(not found|does not exist|deprecat|shut|no longer|not have access|invalid)/i.test(message)) return message + '\n\nこのモデルは使えない可能性があります（提供終了・アクセス権なし）。別の画像モデルを選んでください。';
+      if (/size|resolution|dimension/i.test(message)) return message + '\n\nこのモデルは選んだサイズに対応していない可能性があります。サイズを「3:2（1536×1024・従来）」にして試してください。';
+      return message;
+    }
+
+    // STEP 1: OpenAI Images API で3x3絵コンテ生成
     async function generateStoryboardImage() {
       const apiKey = getKey('sb_openai_key');
       if (!apiKey) {
         toggleSettings();
         return alert('OpenAI APIキーを設定してください（またはChatGPTで生成した画像をアップロードしてください）。');
       }
+      const { id: model } = getSelectedImageModel();
+      if (!model) return alert('画像モデルの「その他」欄に、OpenAI の画像モデルIDを入力してください。');
       const btn = document.getElementById('btnGenStoryboard');
       btn.disabled = true;
-      btn.innerHTML = `<span class="loader"></span> <span>3×3絵コンテを生成中...</span>`;
+      btn.innerHTML = `<span class="loader"></span> <span>3×3絵コンテを生成中...（1〜2分かかることがあります）</span>`;
 
       try {
         const res = await fetch('https://api.openai.com/v1/images/generations', {
@@ -469,18 +555,19 @@
             'Content-Type': 'application/json',
             'Authorization': `Bearer ${apiKey}`
           },
-          // gpt-image-1 は常にbase64で返す（response_format指定は不可）。横長は1536x1024
+          // GPT Image 系は常に base64（b64_json）で返す。response_format は指定しない
           body: JSON.stringify({
-            model: 'gpt-image-1',
+            model,
             prompt: buildStoryboardPrompt(),
             n: 1,
-            size: '1536x1024'
+            size: document.getElementById('imageSize').value,
+            quality: document.getElementById('imageQuality').value
           })
         });
         const data = await res.json();
-        if (data.error) throw new Error(data.error.message);
+        if (data.error) throw new Error(explainOpenAIImageError(data.error.message || String(data.error)));
         const item = data.data && data.data[0];
-        if (item && item.b64_json) setMasterImage(`data:image/png;base64,${item.b64_json}`);
+        if (item && item.b64_json) setMasterImage(`data:image/${data.output_format || 'png'};base64,${item.b64_json}`);
         else if (item && item.url) setMasterImage(item.url);
         else throw new Error('画像データが返されませんでした');
       } catch (err) {
